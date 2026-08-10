@@ -7,16 +7,23 @@ use (
 	./henvflags
 	./herrors
 	./hlogger
+	./hmessaging
+	./hnats
 	./hpagination
 	./hpostgres
 	./hpostgresconnect
-	./hrabbitmq
 	./hretrier
 	./hservicejwt
-	./hstandardreliableoutbox
+	./hstandardoutbox
 	./htelemetry
 	./htemplate
 	./httplogger
 	./hvaultapi
 	./utils/release
 )
+
+replace github.com/stellwerk-labs/golib/hmessaging v1.1.0 => ./hmessaging
+
+replace github.com/stellwerk-labs/golib/hnats v1.1.0 => ./hnats
+
+replace github.com/stellwerk-labs/golib/hstandardoutbox v1.1.0 => ./hstandardoutbox
