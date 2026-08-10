@@ -4,7 +4,7 @@ Shared module that exports a collection of [sprig](https://masterminds.github.io
 
 ## using htemplate
 
-Using `amqp091`
+Using `htemplate`
 
 ```golang
 f := htemplate.TxtFuncMap()

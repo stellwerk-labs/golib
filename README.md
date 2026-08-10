@@ -8,13 +8,14 @@
 * [hlogger](./hlogger#readme) A common logger and logging helpers
 * [hpostgres](./hpostgres#readme) A common postgres initialization and migrate method (based on golang-migrate, sql only)
 * [hpostgresconnect](./hpostgresconnect#readme) A common postgres initialization method
-* [hrabbitmq](./hrabbitmq#readme) rabbitmq helper functions
+* [hmessaging](./hmessaging#readme) Broker-neutral durable messaging contracts and reliable outbox support
+* [hnats](./hnats#readme) NATS JetStream transport, topology, publisher, and consumer helpers
 * [htemplate](./htemplate#readme) A collection of [sprig](https://masterminds.github.io/sprig/) functions that should be safe to use
 * [httplogger](./httplogger#readme) http logging middleware
 * [hpagination](./hpagination#readme) Helper functions to construct and decode page tokens
 * [hretrier](./hretrier) http retry wrapper
 * [hservicejwt](./hservicejwt#readme) Utilities for encoding, decoding, and working with service JWTs passed between services
-* [hstandardreliableoutbox](./hstandardreliableoutbox#readme) Postgres and RabbitMQ implementation of the reliable outbox pattern
+* [hstandardoutbox](./hstandardoutbox#readme) PostgreSQL implementation of the broker-neutral reliable outbox pattern
 * [htelemetry](./htelemetry#readme) Backend-agnostic tracing abstraction supporting both Datadog and OpenTelemetry
 * [hvaultapi](./hvaultapi#readme) Vault login and token lifecycle management
 * [utils/release](./utils/release#readme) CLI tool to release golib libraries in dependency order
