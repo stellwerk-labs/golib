@@ -15,7 +15,7 @@ jobs:
       - name: Setup go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.25"
+          go-version: "1.26.11"
           cache-dependency-path: hecho/go.sum # random library to enable some caching
 
       - run: make test
@@ -56,7 +56,7 @@ jobs:
         if: ${{ steps.release.outputs.version != '' }}
         uses: actions/setup-go@v6
         with:
-          go-version: "1.25"
+          go-version: "1.26.11"
           cache-dependency-path: hecho/go.sum # random library to enable some caching
 
       - name: Configure git for pushing
