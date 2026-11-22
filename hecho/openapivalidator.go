@@ -3,6 +3,7 @@ package hecho
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -30,20 +31,12 @@ func oapiValidatorFromYaml(yaml []byte, skipperFn echomiddleware.Skipper) (echo.
 			return nil
 		},
 	}
-	// The json schema errors that get emitted can sometimes be very hostile to the user when the pattern is complex.
-	// This error customizer allows an x-pattern-error to be defined in the field schema, alongside the pattern, and
-	// this will be returned instead if the field is not valid.
-	filterOptions.WithCustomSchemaErrorFunc(func(err *openapi3.SchemaError) string {
-		if err.SchemaField == "pattern" {
-			if pv, ok := err.Schema.Extensions["x-pattern-error"].(string); ok && len(pv) > 0 {
-				return pv
-			}
-		}
-		return ""
-	})
 	validatorOptions := &oaiechomiddleware.Options{
 		Skipper: DefaultOAIValidationSkipper,
 		Options: *filterOptions,
+		ErrorHandler: func(_ echo.Context, err *echo.HTTPError) error {
+			return echo.NewHTTPError(err.Code, http.StatusText(err.Code))
+		},
 	}
 
 	if skipperFn != nil {

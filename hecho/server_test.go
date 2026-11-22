@@ -88,7 +88,7 @@ func TestDefaultEchoServerWithValidation_XMLPayload(t *testing.T) {
 	e := getDefaultEchoServerWithValidation(assert)
 	resp := executeTestRequest(e, req)
 	assert.Equal(http.StatusBadRequest, resp.Code)
-	assert.Equal(`{"error":"HTTP-400","message":"request body has an error: header Content-Type has unexpected value \"text/xml; charset=utf-8\""}`, strings.TrimSpace(resp.Body.String()))
+	assert.Equal(`{"error":"HTTP-400","message":"Bad Request"}`, strings.TrimSpace(resp.Body.String()))
 }
 
 func TestDefaultEchoServerWithValidation_FormData(t *testing.T) {
@@ -206,7 +206,7 @@ func TestDefaultEchoServerWithValidation_EmptyPayload(t *testing.T) {
 	e := getDefaultEchoServerWithValidation(assert)
 	resp := executeTestRequest(e, req)
 	assert.Equal(http.StatusBadRequest, resp.Code)
-	assert.Equal(`{"error":"HTTP-400","message":"request body has an error: value is required but missing"}`, strings.TrimSpace(resp.Body.String()))
+	assert.Equal(`{"error":"HTTP-400","message":"Bad Request"}`, strings.TrimSpace(resp.Body.String()))
 }
 
 func TestDefaultEchoServerWithValidation_DefaultSkipped(t *testing.T) {
@@ -330,7 +330,7 @@ func TestRequestLogger(t *testing.T) {
 		"method":        "GET",
 		"response_size": int64(5),
 		"status_code":   200,
-		"url":           "",
+		"url":           "/test",
 		"useragent":     "",
 		"version":       "HTTP/1.1",
 	})
@@ -365,7 +365,7 @@ func TestRequestLogger_PlainError(t *testing.T) {
 		"method":        "GET",
 		"response_size": int64(50),
 		"status_code":   500,
-		"url":           "",
+		"url":           "/test",
 		"useragent":     "",
 		"version":       "HTTP/1.1",
 	}, logCtx["http"])
@@ -409,7 +409,7 @@ func TestRequestLogger_PlatformOrchestratorError(t *testing.T) {
 		"method":        "GET",
 		"response_size": int64(61),
 		"status_code":   500,
-		"url":           "",
+		"url":           "/test",
 		"useragent":     "",
 		"version":       "HTTP/1.1",
 	}, logCtx["http"])
@@ -459,7 +459,7 @@ func TestRequestLogger_EchoHTTPError(t *testing.T) {
 		"method":        "GET",
 		"response_size": int64(50),
 		"status_code":   500,
-		"url":           "",
+		"url":           "/test",
 		"useragent":     "",
 		"version":       "HTTP/1.1",
 	}, logCtx["http"])
@@ -625,7 +625,7 @@ func TestRequestLogger_ClientCanceled(t *testing.T) {
 		"method":        "GET",
 		"response_size": int64(55),
 		"status_code":   499,
-		"url":           "",
+		"url":           "/test",
 		"useragent":     "",
 		"version":       "HTTP/1.1",
 	}, logCtx["http"])

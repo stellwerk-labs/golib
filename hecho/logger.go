@@ -28,6 +28,7 @@ func GetRequestLoggerConfig(config *LoggerConfig) middleware.RequestLoggerConfig
 	logger := config.Logger
 	return middleware.RequestLoggerConfig{
 		LogURI:          true,
+		LogURIPath:      true,
 		LogStatus:       true,
 		LogMethod:       true,
 		LogError:        true,
@@ -50,7 +51,7 @@ func GetRequestLoggerConfig(config *LoggerConfig) middleware.RequestLoggerConfig
 		LogValuesFunc: func(c echo.Context, v middleware.RequestLoggerValues) error {
 			// See https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/#http-requests for the naming
 			httpDetails := map[string]interface{}{
-				"url":           v.URI,
+				"url":           v.URIPath,
 				"status_code":   v.Status,
 				"method":        v.Method,
 				"useragent":     v.UserAgent,

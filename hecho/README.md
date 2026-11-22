@@ -97,3 +97,7 @@ apiHandler := NewStrictHandler(s, []StrictMiddlewareFunc{
 // in your code to fetch the user id
 userID := hecho.GetUserID(ctx)
 ```
+
+## Request validation privacy
+
+OpenAPI validation failures return the original HTTP status with a standard status message. They do not retain input values, raw error causes or custom pattern messages. Request URL logs retain the path and omit query strings for both successful and rejected requests. Application errors and other logging fields have their own privacy boundaries.

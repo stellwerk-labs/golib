@@ -81,16 +81,14 @@ paths:
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/bar/fuzz", nil))
 		assert.Equal(t, http.StatusBadRequest, rec.Code)
-		assert.Equal(t, `{"message":"parameter \"y\" in path has an error: string doesn't match the regular expression \"^foo$\""}
-`, rec.Body.String())
+		assert.JSONEq(t, `{"message":"Bad Request"}`, rec.Body.String())
 	})
 
 	t.Run("custom error pattern", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/fuzz/foo", nil))
 		assert.Equal(t, http.StatusBadRequest, rec.Code)
-		assert.Equal(t, `{"message":"parameter \"x\" in path has an error: must be \"bar\""}
-`, rec.Body.String())
+		assert.JSONEq(t, `{"message":"Bad Request"}`, rec.Body.String())
 	})
 
 }
