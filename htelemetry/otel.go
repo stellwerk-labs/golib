@@ -214,13 +214,14 @@ func (c *otelSpanContext) Inner() trace.SpanContext {
 }
 
 // otelCarrierAdapter adapts our TextMapCarrier to OTel's TextMapCarrier interface.
+// Get and Keys cannot return iteration errors, so they retain gathered values.
 type otelCarrierAdapter struct {
 	carrier TextMapCarrier
 }
 
 func (a *otelCarrierAdapter) Get(key string) string {
 	var result string
-	a.carrier.ForeachKey(func(k, v string) error {
+	_ = a.carrier.ForeachKey(func(k, v string) error {
 		if k == key {
 			result = v
 		}
@@ -235,7 +236,7 @@ func (a *otelCarrierAdapter) Set(key, val string) {
 
 func (a *otelCarrierAdapter) Keys() []string {
 	var keys []string
-	a.carrier.ForeachKey(func(k, _ string) error {
+	_ = a.carrier.ForeachKey(func(k, _ string) error {
 		keys = append(keys, k)
 		return nil
 	})
