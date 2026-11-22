@@ -6,8 +6,11 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
-	sdklog "go.opentelemetry.io/otel/sdk/log"
+	"go.opentelemetry.io/otel/attribute"
+	otellog "go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/propagation"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
+	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.uber.org/zap/zaptest"
@@ -32,41 +35,80 @@ func newTestConfig(t *testing.T, name string) (OTelConfig, *tracetest.InMemoryEx
 	}, exp
 }
 
-// saveAndRestoreGlobals saves the global provider and tracer provider, restoring
-// them when the test completes.
+// saveAndRestoreGlobals restores the telemetry providers and propagator when the test completes.
 func saveAndRestoreGlobals(t *testing.T) {
 	t.Helper()
 	origProvider := GetProvider()
 	origTP := otel.GetTracerProvider()
+	origLP := otellog.GetLoggerProvider()
+	origPropagator := otel.GetTextMapPropagator()
 	t.Cleanup(func() {
 		SetProvider(origProvider)
 		otel.SetTracerProvider(origTP)
+		otellog.SetLoggerProvider(origLP)
+		otel.SetTextMapPropagator(origPropagator)
 	})
 }
 
 func TestStartOTel_DefaultConfig(t *testing.T) {
 	saveAndRestoreGlobals(t)
 
-	cfg, _ := newTestConfig(t, "test-service")
+	cfg, exporter := newTestConfig(t, "test-service")
 	cfg.ServiceVersion = "1.0.0"
+	runtimeMetrics := false
+	cfg.RuntimeMetrics = &runtimeMetrics
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	_, shutdown, err := StartOTel(ctx, cfg)
 	if err != nil {
 		t.Fatalf("StartOTel failed: %v", err)
 	}
-	if shutdown == nil {
-		t.Fatal("expected shutdown function, got nil")
+	defer func() {
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelShutdown()
+		if err := shutdown(shutdownCtx); err != nil {
+			t.Errorf("shutdown error: %v", err)
+		}
+	}()
+
+	if _, ok := GetProvider().(*otelProvider); !ok {
+		t.Errorf("expected global provider to be *otelProvider, got %T", GetProvider())
+	}
+	tp, ok := otel.GetTracerProvider().(*sdktrace.TracerProvider)
+	if !ok {
+		t.Fatalf("expected SDK tracer provider, got %T", otel.GetTracerProvider())
+	}
+	_, span := tp.Tracer("resource-regression").Start(ctx, "resource-export")
+	span.End()
+	if err := tp.ForceFlush(ctx); err != nil {
+		t.Fatalf("ForceFlush failed: %v", err)
+	}
+	spans := exporter.GetSpans()
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 exported span, got %d", len(spans))
 	}
 
-	// Verify global provider was set
-	provider := GetProvider()
-	if _, ok := provider.(*otelProvider); !ok {
-		t.Errorf("expected global provider to be *otelProvider, got %T", provider)
+	defaults := resource.Default()
+	got := spans[0].Resource
+	if got.SchemaURL() != defaults.SchemaURL() {
+		t.Errorf("resource schema = %q, want default %q", got.SchemaURL(), defaults.SchemaURL())
 	}
-
-	if err := shutdown(ctx); err != nil {
-		t.Errorf("shutdown error: %v", err)
+	want := map[attribute.Key]attribute.Value{
+		"service.name":    attribute.StringValue(cfg.ServiceName),
+		"service.version": attribute.StringValue(cfg.ServiceVersion),
+	}
+	for _, key := range []attribute.Key{"telemetry.sdk.name", "telemetry.sdk.language", "telemetry.sdk.version"} {
+		value, ok := defaults.Set().Value(key)
+		if !ok {
+			t.Fatalf("default resource is missing %s", key)
+		}
+		want[key] = value
+	}
+	for key, expected := range want {
+		if actual, ok := got.Set().Value(key); !ok || actual != expected {
+			t.Errorf("resource %s = %v (present: %t), want %v", key, actual, ok, expected)
+		}
 	}
 }
 
@@ -140,8 +182,6 @@ func TestStartOTel_DisableGlobalProvider(t *testing.T) {
 
 func TestStartOTel_CustomPropagator(t *testing.T) {
 	saveAndRestoreGlobals(t)
-	originalProp := otel.GetTextMapPropagator()
-	t.Cleanup(func() { otel.SetTextMapPropagator(originalProp) })
 
 	cfg, _ := newTestConfig(t, "test-service-custom-propagator")
 	cfg.Propagator = propagation.TraceContext{}

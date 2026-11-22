@@ -117,8 +117,7 @@ func StartOTel(ctx context.Context, cfg OTelConfig) (result *OTelResult, shutdow
 	// Build resource with service info
 	res, err := resource.Merge(
 		resource.Default(),
-		resource.NewWithAttributes(
-			semconv.SchemaURL,
+		resource.NewSchemaless(
 			semconv.ServiceName(cfg.ServiceName),
 			semconv.ServiceVersion(cfg.ServiceVersion),
 		),
