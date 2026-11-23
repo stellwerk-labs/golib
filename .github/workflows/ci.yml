@@ -32,6 +32,7 @@ jobs:
       - uses: wagoid/commitlint-github-action@v6
 
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -48,7 +49,7 @@ jobs:
           persist-credentials: true
 
       - id: release
-        uses: stellwerk-labs/semantic-release-action@main
+        uses: stellwerk-labs/semantic-release-action@b1269e93b486873118eef1646bfcd46a9d23d3a3
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
