@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -39,17 +40,68 @@ func TestIsReady(t *testing.T) {
 	assert.NotZero(t, vltClient.Client().CloneConfig().MaxRetryWait)
 	assert.Zero(t, vltClient.Client().CloneConfig().MaxRetries)
 
-	_, err = vltClient.Login(context.Background())
 	assert.Eventually(t, func() bool {
-		vaultIsReady := false
-		for !vaultIsReady {
-			vaultIsReady, err = vltClient.IsReady(context.Background())
-			if err != nil {
-				time.Sleep(2 * time.Second)
-			}
-		}
-		return true
+		vaultIsReady, err := vltClient.IsReady(t.Context())
+		return vaultIsReady && err == nil
 	}, time.Second*10, time.Second, "vault not ready after 10 secs")
+}
+
+func TestWaitUntilReady_WaitsForAFailingLogin(t *testing.T) {
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	vltClient, err := NewWithDefaults(vaultURL, "file:"+tokenPath, vaultRole, &http.Client{}, zaptest.NewLogger(t))
+	require.NoError(t, err)
+
+	ready, err := vltClient.IsReady(t.Context())
+	assert.False(t, ready)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	done := make(chan struct{})
+	go func() {
+		vltClient.WaitUntilReady(t.Context())
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("returned although the token file does not exist")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	require.NoError(t, os.WriteFile(tokenPath, []byte("a-token"), 0o600))
+	select {
+	case <-done:
+		assert.Equal(t, "a-token", vltClient.Client().Token())
+	case <-time.After(5 * time.Second):
+		t.Fatal("did not return although the token file exists")
+	}
+}
+
+func TestLoopsStopWithTheContext(t *testing.T) {
+	loops := map[string]struct {
+		tokenPath string
+		run       func(HVaultAPI, context.Context)
+	}{
+		"WaitUntilReady":         {"./vault/missing", HVaultAPI.WaitUntilReady},
+		"PeriodicallyRenewToken": {vaultTokenPath, HVaultAPI.PeriodicallyRenewToken},
+	}
+	for name, loop := range loops {
+		t.Run(name, func(t *testing.T) {
+			vltClient, err := NewWithDefaults(vaultURL, "file:"+loop.tokenPath, vaultRole, &http.Client{}, zaptest.NewLogger(t))
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() {
+				loop.run(vltClient, ctx)
+				close(done)
+			}()
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("still running after the context was cancelled")
+			}
+		})
+	}
 }
 
 func TestLogin(t *testing.T) {

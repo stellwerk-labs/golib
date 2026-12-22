@@ -314,16 +314,16 @@ func (vlt *hVaultAPIClient) ManageTokenLifecycle(ctx context.Context, token *api
 	}
 }
 
-// IsReady returns true if the vault client has a token
+// IsReady returns true if the vault client has a token, and the login error if it does not
 func (vlt *hVaultAPIClient) IsReady(ctx context.Context) (bool, error) {
 	if _, err := vlt.Login(ctx); err != nil {
-		return false, nil
+		return false, err
 	}
 
 	return true, nil
 }
 
-// WaitUntilReady waits until the vault client is ready
+// WaitUntilReady waits until the vault client is ready or the context is done
 func (vlt *hVaultAPIClient) WaitUntilReady(ctx context.Context) {
 	sugar := vlt.logger.Sugar()
 
@@ -338,38 +338,37 @@ func (vlt *hVaultAPIClient) WaitUntilReady(ctx context.Context) {
 		// Wait for timer or ctx close
 		select {
 		case <-time.After(2 * time.Second):
-			continue
 		case <-ctx.Done():
-			break
+			return
 		}
 	}
 }
 
-// PeriodicallyRenewToken renews the token periodically
+// PeriodicallyRenewToken renews the token until the context is done
 func (vlt *hVaultAPIClient) PeriodicallyRenewToken(ctx context.Context) {
 	sugar := vlt.logger.Sugar()
 
 	// run routine to handle token renewal
 	for {
 		vaultLoginResp, err := vlt.Login(ctx)
+		if ctx.Err() != nil {
+			return
+		}
 		if err != nil {
-			sugar.Fatalf("unable to authenticate to Vault", "err", err)
-			break
+			sugar.Fatalw("unable to authenticate to Vault", "err", err)
 		}
 
 		if vaultLoginResp != nil {
 			tokenErr := vlt.ManageTokenLifecycle(ctx, vaultLoginResp)
 			if tokenErr != nil {
-				sugar.Fatalf("unable to start managing token lifecycle", "err", tokenErr)
-				break
+				sugar.Fatalw("unable to start managing token lifecycle", "err", tokenErr)
 			}
 		}
 		// Prevent an infinite tight loop here
 		select {
 		case <-time.After(time.Second):
-			continue
 		case <-ctx.Done():
-			break
+			return
 		}
 	}
 }
