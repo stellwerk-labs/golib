@@ -28,11 +28,15 @@ const (
 
 	// DefaultTokenExpirationSeconds is the default expiration for requested tokens (1 hour)
 	DefaultTokenExpirationSeconds int64 = 3600
+
+	// DefaultAuthMount is the path Vault gives the Kubernetes auth method by default
+	DefaultAuthMount = "kubernetes"
 )
 
 type hVaultAPIClient struct {
 	client             *api.Client
 	vaultRole          string
+	authMount          string
 	logger             *zap.Logger
 	tokens             TokenSource
 	k8sClientset       k8s.Interface
@@ -130,6 +134,7 @@ func New(
 	return &hVaultAPIClient{
 		client:             client,
 		vaultRole:          vaultRole,
+		authMount:          DefaultAuthMount,
 		serviceAccountName: serviceAccountName,
 		audiences:          audiences,
 		tokens:             tokenSource,
@@ -146,6 +151,12 @@ func New(
 //   - "kubernetes:<service-account-name>:<audience1>,<audience2>" - With custom audiences
 //   - "<path>" (default) - File-based Vault token at the specified path
 func NewWithDefaults(baseURL, tokenSource, role string, httpClient *http.Client, logger *zap.Logger, cfgPatch ...func(config *api.Config)) (HVaultAPI, error) {
+	return NewWithAuthMount(baseURL, tokenSource, role, DefaultAuthMount, httpClient, logger, cfgPatch...)
+}
+
+// NewWithAuthMount is NewWithDefaults for an auth method at another path than "kubernetes".
+// The method can be of type kubernetes or jwt, both accept the same login request.
+func NewWithAuthMount(baseURL, tokenSource, role, authMount string, httpClient *http.Client, logger *zap.Logger, cfgPatch ...func(config *api.Config)) (HVaultAPI, error) {
 	cfg := api.DefaultConfig()
 	cfg.Address = baseURL
 	cfg.HttpClient = httpClient
@@ -184,7 +195,15 @@ func NewWithDefaults(baseURL, tokenSource, role string, httpClient *http.Client,
 		}
 	}
 
-	return New(client, role, serviceAccountName, audiences, vaultTokens, logger), nil
+	return &hVaultAPIClient{
+		client:             client,
+		vaultRole:          role,
+		authMount:          authMount,
+		serviceAccountName: serviceAccountName,
+		audiences:          audiences,
+		tokens:             vaultTokens,
+		logger:             logger,
+	}, nil
 }
 
 func (vlt *hVaultAPIClient) Client() *api.Client {
@@ -256,7 +275,7 @@ func (vlt *hVaultAPIClient) Login(ctx context.Context) (*api.Secret, error) {
 	}
 
 	// Authenticate with Vault using the token
-	kubeAuth, err := kubernetes.NewKubernetesAuth(vlt.vaultRole, kubernetes.WithServiceAccountToken(jwt))
+	kubeAuth, err := kubernetes.NewKubernetesAuth(vlt.vaultRole, kubernetes.WithServiceAccountToken(jwt), kubernetes.WithMountPath(vlt.authMount))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Kubernetes auth method: %w", err)
 	}

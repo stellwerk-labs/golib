@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,7 +140,7 @@ func TestLogin_WithTokenRequestAPI(t *testing.T) {
 
 	// Mock Vault server
 	vaultServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/auth/kubernetes/login" && r.Method == http.MethodPut {
+		if r.URL.Path == "/v1/auth/clusters/production/login" && r.Method == http.MethodPut {
 			var reqBody map[string]string
 			if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -182,21 +183,12 @@ func TestLogin_WithTokenRequestAPI(t *testing.T) {
 		}, nil
 	})
 
-	client, err := api.NewClient(&api.Config{
-		Address:    vaultServer.URL,
-		HttpClient: &http.Client{},
-	})
+	tokenSource := "kubernetes:" + expectedServiceAccount + ":" + strings.Join(expectedAudiences, ",")
+	hvault, err := NewWithAuthMount(vaultServer.URL, tokenSource, vaultRole, "clusters/production", &http.Client{}, logger)
 	require.NoError(t, err)
-
-	vltClient := &hVaultAPIClient{
-		client:             client,
-		vaultRole:          vaultRole,
-		serviceAccountName: expectedServiceAccount,
-		audiences:          expectedAudiences,
-		logger:             logger,
-		k8sClientset:       fakeClientset,
-		namespace:          expectedNamespace,
-	}
+	vltClient := hvault.(*hVaultAPIClient)
+	vltClient.k8sClientset = fakeClientset
+	vltClient.namespace = expectedNamespace
 
 	authInfo, err := vltClient.Login(ctx)
 
