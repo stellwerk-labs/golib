@@ -208,3 +208,50 @@ func TestLogin_WithTokenRequestAPI(t *testing.T) {
 	// Verify Vault token was set on the client
 	assert.Equal(t, expectedVaultToken, vltClient.client.Token())
 }
+
+func TestVaultMountPaths(t *testing.T) {
+	for _, mount := range []string{"kubernetes", "team/prod-kv.v2", "prefix/_secret"} {
+		require.NoError(t, ValidateMountPath(mount), mount)
+	}
+	for _, mount := range []string{"", "/secret", "secret/", "team//kv", "team/./kv", "team/../kv", "team kv", "team%2Fkv", "  "} {
+		require.Error(t, ValidateMountPath(mount), mount)
+	}
+}
+
+func TestAuthenticationFailureDoesNotExposeInputOrDiscardToken(t *testing.T) {
+	const marker = "untrusted-response-marker"
+	_, err := NewWithDefaults(vaultURL, "unknown:"+marker, vaultRole, &http.Client{}, zaptest.NewLogger(t))
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), marker)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"errors":["` + marker + `"]}`))
+	}))
+	defer server.Close()
+	client, err := api.NewClient(&api.Config{Address: server.URL, HttpClient: server.Client()})
+	require.NoError(t, err)
+	client.SetToken("previous-test-token")
+	vlt := New(client, vaultRole, "test-sa", nil, nil, zaptest.NewLogger(t)).(*hVaultAPIClient)
+	vlt.namespace = "test-ns"
+	vlt.k8sClientset = fake.NewClientset()
+	vlt.k8sClientset.(*fake.Clientset).PrependReactor("create", "serviceaccounts", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &authenticationv1.TokenRequest{Status: authenticationv1.TokenRequestStatus{Token: "fixture-jwt"}}, nil
+	})
+	_, err = vlt.Login(t.Context())
+	require.ErrorContains(t, err, "Vault HTTP status 503")
+	require.NotContains(t, err.Error(), marker)
+	require.Equal(t, "previous-test-token", client.Token())
+}
+
+func TestEmptyTokenFileDoesNotReplaceToken(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(file, []byte(" \n"), 0o600))
+	vlt, err := NewWithDefaults(vaultURL, "file:"+file, vaultRole, &http.Client{}, zaptest.NewLogger(t))
+	require.NoError(t, err)
+	vlt.Client().SetToken("previous-test-token")
+	ready, err := vlt.IsReady(t.Context())
+	require.ErrorContains(t, err, "empty")
+	require.False(t, ready)
+	require.Equal(t, "previous-test-token", vlt.Client().Token())
+}

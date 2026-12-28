@@ -1,64 +1,89 @@
+// Command release prints the Go module archive and go.mod checksums for a Git tree.
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+
+	"golang.org/x/mod/module"
+	"golang.org/x/mod/sumdb/dirhash"
+	"golang.org/x/mod/zip"
 )
 
-type CommandRunner struct{}
+const modulePrefix = "github.com/stellwerk-labs/golib/"
 
-func (c *CommandRunner) Run(name string, arg ...string) ([]byte, error) {
-	cmd := exec.Command(name, arg...)
-	cmd.Env = os.Environ()
+var (
+	libraryName = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
+	objectID    = regexp.MustCompile(`^[0-9a-f]{40}$`)
+)
 
-	out, err := cmd.CombinedOutput()
+type sums struct {
+	Path     string
+	Version  string
+	Sum      string
+	GoModSum string
+}
+
+func calculate(root, library, version, revision string) (sums, error) {
+	if !libraryName.MatchString(library) || !objectID.MatchString(revision) {
+		return sums{}, errors.New("expected one top-level module and a full Git object ID")
+	}
+	name := modulePrefix + library
+	if err := module.Check(name, version); err != nil {
+		return sums{}, err
+	}
+	manifest, err := exec.Command("git", "-C", root, "show", revision+":"+library+"/go.mod").Output()
 	if err != nil {
-		return nil, fmt.Errorf("running %s %v: %w, output: %s", name, arg, err, string(out))
+		return sums{}, fmt.Errorf("read go.mod from pinned tree: %w", err)
 	}
-
-	return out, nil
-}
-
-type Runner interface {
-	Run(name string, arg ...string) ([]byte, error)
-}
-
-func run(args []string, r Runner) error {
-	if len(args) < 2 {
-		return fmt.Errorf("usage: gittag library1 version")
+	work, err := os.MkdirTemp("", "golib-sum-")
+	if err != nil {
+		return sums{}, err
 	}
-
-	lastIndex := len(args) - 1
-	libraries := args[:lastIndex]
-	version := args[lastIndex]
-
-	fmt.Println("Bumping to version", version)
-	fmt.Println("Libraries", libraries)
-
-	for _, lib := range libraries {
-		if _, err := r.Run("go", "list", fmt.Sprintf("./%s", lib)); err != nil {
-			return fmt.Errorf("validating library %s: %w", lib, err)
-		}
-
-		tag := fmt.Sprintf("%s/%s", lib, version)
-		fmt.Println("Tagging", tag)
-		if _, err := r.Run("git", "tag", "-m", tag, tag); err != nil {
-			return err
-		}
+	defer os.RemoveAll(work)
+	archive, err := os.Create(filepath.Join(work, "module.zip"))
+	if err != nil {
+		return sums{}, err
 	}
-
-	if _, err := r.Run("git", "push", "--tags"); err != nil {
-		return err
+	zipErr := zip.CreateFromVCS(archive, module.Version{Path: name, Version: version}, root, revision, library)
+	if err := errors.Join(zipErr, archive.Close()); err != nil {
+		return sums{}, err
 	}
-
-	return nil
+	moduleSum, err := dirhash.HashZip(archive.Name(), dirhash.Hash1)
+	if err != nil {
+		return sums{}, err
+	}
+	manifestSum, err := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(manifest)), nil
+	})
+	if err != nil {
+		return sums{}, err
+	}
+	return sums{Path: name, Version: version, Sum: moduleSum, GoModSum: manifestSum}, nil
 }
 
 func main() {
-	r := &CommandRunner{}
-	if err := run(os.Args[1:], r); err != nil {
-		log.Fatal(err)
+	if len(os.Args) != 4 {
+		fmt.Fprintln(os.Stderr, "usage: go run ./utils/release LIBRARY VERSION GIT_OBJECT_ID (from repository root)")
+		os.Exit(2)
+	}
+	root, err := os.Getwd()
+	if err == nil {
+		var result sums
+		result, err = calculate(root, os.Args[1], os.Args[2], os.Args[3])
+		if err == nil {
+			err = json.NewEncoder(os.Stdout).Encode(result)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }

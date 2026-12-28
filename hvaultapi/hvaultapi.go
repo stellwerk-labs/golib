@@ -2,9 +2,11 @@ package hvaultapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -31,7 +33,55 @@ const (
 
 	// DefaultAuthMount is the path Vault gives the Kubernetes auth method by default
 	DefaultAuthMount = "kubernetes"
+
+	authRetryInterval = 2 * time.Second
+	authRequestLimit  = 10 * time.Second
 )
+
+var mountSegment = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+
+// ValidateMountPath requires each slash-separated mount segment to be usable
+// as-is in a Vault API path, without URL escaping or normalization.
+func ValidateMountPath(mount string) error {
+	for segment := range strings.SplitSeq(mount, "/") {
+		if segment == "." || segment == ".." || !mountSegment.MatchString(segment) {
+			return errors.New("must contain nonempty mount segments using letters, digits, underscores, dots or hyphens, excluding dot segments")
+		}
+	}
+	return nil
+}
+
+// authError describes the outcome without reproducing untrusted response
+// content, URL, or credentials from the Vault SDK.
+type authError struct {
+	operation string
+	cause     error
+}
+
+// RequestError preserves the cause for classification while hiding response
+// text and request details from error messages intended for logs or API clients.
+func RequestError(operation string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return authError{operation, err}
+}
+
+func (e authError) Error() string {
+	var response *api.ResponseError
+	switch {
+	case errors.As(e.cause, &response):
+		return fmt.Sprintf("%s: Vault HTTP status %d", e.operation, response.StatusCode)
+	case errors.Is(e.cause, context.DeadlineExceeded):
+		return e.operation + ": deadline exceeded"
+	case errors.Is(e.cause, context.Canceled):
+		return e.operation + ": cancelled"
+	default:
+		return e.operation
+	}
+}
+
+func (e authError) Unwrap() error { return e.cause }
 
 type hVaultAPIClient struct {
 	client             *api.Client
@@ -157,6 +207,9 @@ func NewWithDefaults(baseURL, tokenSource, role string, httpClient *http.Client,
 // NewWithAuthMount is NewWithDefaults for an auth method at another path than "kubernetes".
 // The method can be of type kubernetes or jwt, both accept the same login request.
 func NewWithAuthMount(baseURL, tokenSource, role, authMount string, httpClient *http.Client, logger *zap.Logger, cfgPatch ...func(config *api.Config)) (HVaultAPI, error) {
+	if err := ValidateMountPath(authMount); err != nil {
+		return nil, fmt.Errorf("Vault auth mount: %w", err)
+	}
 	cfg := api.DefaultConfig()
 	cfg.Address = baseURL
 	cfg.HttpClient = httpClient
@@ -191,7 +244,7 @@ func NewWithAuthMount(baseURL, tokenSource, role, authMount string, httpClient *
 				audiences = strings.Split(subParts[1], ",")
 			}
 		} else {
-			return nil, fmt.Errorf("invalid token source: %s", tokenSource)
+			return nil, errors.New("invalid Vault token source format")
 		}
 	}
 
@@ -211,13 +264,18 @@ func (vlt *hVaultAPIClient) Client() *api.Client {
 }
 
 func (vlt *hVaultAPIClient) Login(ctx context.Context) (*api.Secret, error) {
+	ctx, cancel := context.WithTimeout(ctx, authRequestLimit)
+	defer cancel()
 	vlt.logger.Debug("attempting vault login")
 
 	// Path 1: Use TokenSource if configured (direct Vault token)
 	if vlt.tokens != nil {
 		token, err := vlt.tokens.GetToken()
 		if err != nil {
-			return nil, fmt.Errorf("can't retrieve token by token source: %w", err)
+			return nil, authError{"cannot retrieve configured Vault token", err}
+		}
+		if strings.TrimSpace(token) == "" {
+			return nil, errors.New("configured Vault token is empty")
 		}
 		vlt.client.SetToken(token)
 		return nil, nil
@@ -262,7 +320,7 @@ func (vlt *hVaultAPIClient) Login(ctx context.Context) (*api.Secret, error) {
 			DefaultTokenExpirationSeconds,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get service account token via TokenRequest API: %w", err)
+			return nil, authError{"cannot obtain Kubernetes service account token", err}
 		}
 		jwt = token
 	} else {
@@ -282,7 +340,7 @@ func (vlt *hVaultAPIClient) Login(ctx context.Context) (*api.Secret, error) {
 
 	authInfo, err := vlt.client.Auth().Login(ctx, kubeAuth)
 	if err != nil {
-		return nil, fmt.Errorf("vault login failed: %w", err)
+		return nil, authError{"Vault login failed", err}
 	}
 
 	return authInfo, nil
@@ -291,9 +349,16 @@ func (vlt *hVaultAPIClient) Login(ctx context.Context) (*api.Secret, error) {
 // ManageTokenLifecycle Starts token lifecycle management. Returns only fatal errors as errors,
 // otherwise returns nil so we can attempt login again.
 func (vlt *hVaultAPIClient) ManageTokenLifecycle(ctx context.Context, token *api.Secret) error {
+	if token == nil || token.Auth == nil {
+		return errors.New("Vault login returned no auth lease")
+	}
 	renew := token.Auth.Renewable // You may notice a different top-level field called Renewable. That one is used for dynamic secrets renewal, not token renewal.
 	if !renew {
-		vlt.logger.Sugar().Warn("Token is not configured to be renewable. Re-attempting login.")
+		// Renew a nonrenewable token by logging in before its TTL elapses.
+		select {
+		case <-time.After(time.Duration(token.Auth.LeaseDuration) * time.Second / 2):
+		case <-ctx.Done():
+		}
 		return nil
 	}
 
@@ -319,7 +384,7 @@ func (vlt *hVaultAPIClient) ManageTokenLifecycle(ctx context.Context, token *api
 			return nil
 		case err := <-watcher.DoneCh():
 			if err != nil {
-				vlt.logger.Sugar().Warnw("Failed to renew token. Re-attempting login.", "err", err)
+				vlt.logger.Sugar().Warnw("Failed to renew token. Re-attempting login.", "err", authError{"Vault renewal failed", err})
 				return nil
 			}
 			// This occurs once the token has reached max TTL.
@@ -327,8 +392,8 @@ func (vlt *hVaultAPIClient) ManageTokenLifecycle(ctx context.Context, token *api
 			return nil
 
 		// Successfully completed renewal
-		case renewal := <-watcher.RenewCh():
-			vlt.logger.Sugar().Debugf("Successfully renewed: %#v", renewal)
+		case <-watcher.RenewCh():
+			vlt.logger.Debug("Successfully renewed Vault token")
 		}
 	}
 }
@@ -356,7 +421,7 @@ func (vlt *hVaultAPIClient) WaitUntilReady(ctx context.Context) {
 
 		// Wait for timer or ctx close
 		select {
-		case <-time.After(2 * time.Second):
+		case <-time.After(authRetryInterval):
 		case <-ctx.Done():
 			return
 		}
@@ -374,18 +439,16 @@ func (vlt *hVaultAPIClient) PeriodicallyRenewToken(ctx context.Context) {
 			return
 		}
 		if err != nil {
-			sugar.Fatalw("unable to authenticate to Vault", "err", err)
-		}
-
-		if vaultLoginResp != nil {
+			sugar.Warnw("unable to authenticate to Vault, retrying", "err", err)
+		} else if vaultLoginResp != nil {
 			tokenErr := vlt.ManageTokenLifecycle(ctx, vaultLoginResp)
 			if tokenErr != nil {
-				sugar.Fatalw("unable to start managing token lifecycle", "err", tokenErr)
+				sugar.Warnw("unable to manage Vault token lifecycle, retrying", "err", tokenErr)
 			}
 		}
 		// Prevent an infinite tight loop here
 		select {
-		case <-time.After(time.Second):
+		case <-time.After(authRetryInterval):
 		case <-ctx.Done():
 			return
 		}

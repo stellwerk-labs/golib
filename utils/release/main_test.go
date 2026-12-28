@@ -1,36 +1,24 @@
 package main
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/assert"
 )
 
-type MockRunner struct {
-	commands []string
-}
-
-func (m *MockRunner) Run(name string, arg ...string) ([]byte, error) {
-	command := []string{name}
-	command = append(command, arg...)
-
-	m.commands = append(m.commands, strings.Join(command, " "))
-
-	return nil, nil
-}
-
-func TestRun(t *testing.T) {
-	assert := assert.New(t)
-
-	m := &MockRunner{}
-
-	assert.NoError(run([]string{"httplogger", "hlogger", "v1.2.3"}, m))
-	assert.Equal([]string{
-		"go list ./httplogger",
-		"git tag -m httplogger/v1.2.3 httplogger/v1.2.3",
-		"go list ./hlogger",
-		"git tag -m hlogger/v1.2.3 hlogger/v1.2.3",
-		"git push --tags",
-	}, m.commands)
+func TestCalculateMatchesGoProxy(t *testing.T) {
+	root := "../.."
+	published := exec.Command("git", "-C", root, "rev-parse", "refs/tags/hvaultapi/v1.1.1^{commit}")
+	revision, err := published.Output()
+	if err != nil {
+		t.Fatal("the release-utils test needs the public baseline tag hvaultapi/v1.1.1", err)
+	}
+	got, err := calculate(root, "hvaultapi", "v1.1.1", strings.TrimSpace(string(revision)))
+	if err != nil || got.Sum != "h1:WXPMtQwdtnPRGfuuMVFd9RYNbPD3xSRu+l9DygviCXM=" ||
+		got.GoModSum != "h1:AFoiZcR87zfbsuBR/j4qcxVUcb/qW1d4PtsDwl/9Bec=" {
+		t.Fatalf("calculate = %+v, %v", got, err)
+	}
+	if _, err := calculate(root, "../hlogger", "v1.1.1", strings.TrimSpace(string(revision))); err == nil {
+		t.Fatal("accepted an invalid module path")
+	}
 }
