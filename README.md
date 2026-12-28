@@ -31,3 +31,11 @@ Additional modules can be added by:
 
 Please remember that only functionality used by a majority of service should be extracted and not something, which
 is only used by a few.
+
+## Publishing an individual Go module
+
+Run `make release-sums library=hvaultapi version=v1.2.0 revision=<full-sha>` from
+this repository after CI passes. Compare both checksums with the reviewed
+consumer files. Tag that exact commit with the signed module-path tag and push
+only that tag after approval. Recheck both checksums using the public Go proxy
+and checksum database before qualifying consumers.

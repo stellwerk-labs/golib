@@ -16,9 +16,8 @@ $(GOMOD_LIBRARIES): gomod-%:
 test: $(TEST_LIBRARIES) ## Test all libraries
 	@echo "All tested"
 
-release: ## Release all libraries
-	go run ./utils/release $(LIBRARIES) $(version)
-	@echo "All released"
+release-sums: ## Verify checksums for library, version and revision before publishing a module
+	@go run ./utils/release "$(library)" "$(version)" "$(revision)"
 
 gomod: $(GOMOD_LIBRARIES) ## go mod tidy all libraries
 	@echo "All go mod tidied"

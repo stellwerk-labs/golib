@@ -3,6 +3,7 @@ package tokens
 import (
 	"fmt"
 	"os"
+	"strings"
 )
 
 type fileTokenSource struct {
@@ -16,11 +17,12 @@ func NewFileTokenSource(tokenPath string) TokenSource {
 	}
 }
 
-// GetToken reads Vault token from the local file
+// GetToken reads Vault token from the local file. It ignores surrounding whitespace, such as the line break that a
+// Vault Agent template writes after the token.
 func (src *fileTokenSource) GetToken() (string, error) {
 	raw, err := os.ReadFile(src.tokenPath)
 	if err != nil {
 		return "", fmt.Errorf("failed to read token from file %s: %w", src.tokenPath, err)
 	}
-	return string(raw), nil
+	return strings.TrimSpace(string(raw)), nil
 }
